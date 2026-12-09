@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 import numpy as np
+import pickle
 
 
 st.set_page_config(page_title="Оценка стоимости автомобиля", page_icon="🚗", layout="wide")
@@ -102,21 +103,19 @@ def get_model():
     return load_model()
 
 
-@st.cache_data
-def get_data():
-    raw = pd.read_csv(ROOT / "data/cars_train.csv")
-    return raw.drop_duplicates(subset=RAW_COLUMNS).reset_index(drop=True)
-
-
 artifact = get_model()
-data = get_data()
-metrics = artifact["test_metrics"]
+data = artifact["eda"]
+
+# Категории уже известны обученному OneHotEncoder.
+encoder = artifact["pipeline"].named_steps["preprocessor"].named_transformers_["categorical"]
+categories = dict(zip(encoder.feature_names_in_, encoder.categories_))
+
 st.title("Оценка стоимости автомобиля")
 st.caption("HSE · Линейная регрессия с L2-регуляризацией · Данные до 2020 года")
 a, b, c = st.columns(3)
-a.metric("Test R²", f"{metrics['r2']:.3f}")
+a.metric("Test R²", f"{artifact['test_r2']:.3f}")
 b.metric("CV R²", f"{artifact['cv_r2']:.3f}")
-c.metric("Ошибка ≤ 10%", f"{metrics['within_10_percent']:.1%}")
+c.metric("Ошибка ≤ 10%", f"{artifact['business_metric']:.1%}")
 st.info("Модель обучена на исторических ценах и автомобилях до 2020 года. "
         "Результат — оценка в единицах цены исходного датасета (индийские рупии), "
         "не актуальная рыночная котировка.")
@@ -147,20 +146,20 @@ with prediction_tab:
                 name = st.text_input("Марка или название", "Maruti Swift Dzire VDI")
                 year = st.number_input("Год выпуска", 1900, 2020, 2015, 1)
                 km = st.number_input("Пробег, км", min_value=0, value=60000, step=1000)
-                fuel_options = sorted(data["fuel"].dropna().unique())
+                fuel_options = list(categories["fuel"])
                 fuel = st.selectbox("Топливо", fuel_options, index=fuel_options.index("Diesel"))
-                seller_options = sorted(data["seller_type"].dropna().unique())
+                seller_options = list(categories["seller_type"])
                 seller = st.selectbox("Продавец", seller_options, index=seller_options.index("Individual"))
-                transmission = st.selectbox("КПП", sorted(data["transmission"].dropna().unique()), index=1)
+                transmission = st.selectbox("КПП", list(categories["transmission"]), index=1)
             with right:
-                owner_options = sorted(data["owner"].dropna().unique())
+                owner_options = list(categories["owner"])
                 owner = st.selectbox("Владелец", owner_options, index=owner_options.index("First Owner"))
                 mileage = st.number_input("Расход: км/л (км/кг для газового топлива)", min_value=0.0, value=20.0)
                 engine = st.number_input("Объём двигателя, см³", min_value=1, value=1248)
                 power = st.number_input("Мощность, bhp", min_value=0.0, value=74.0)
                 torque = st.number_input("Крутящий момент, Н·м", min_value=0.0, value=190.0)
                 rpm = st.number_input("Обороты максимального момента, об/мин", min_value=1, value=2000)
-                seat_options = sorted(data["seats"].dropna().astype(int).unique().tolist())
+                seat_options = list(categories["seats"])
                 seats = st.selectbox("Количество мест", seat_options, index=seat_options.index(5))
             submitted = st.form_submit_button("Рассчитать стоимость", type="primary")
         if submitted:
@@ -173,7 +172,7 @@ with prediction_tab:
                 st.metric("Предсказанная стоимость", f"₹ {result['predicted_price'].iloc[0]:,.0f}")
     else:
         st.write("Загрузите CSV со столбцами исходных признаков. Целевая переменная не требуется.")
-        st.download_button("Скачать пример CSV", (ROOT / "data/example.csv").read_bytes(),
+        st.download_button("Скачать пример CSV", artifact["example"].to_csv(index=False).encode("utf-8"),
                            "example.csv", "text/csv")
         st.caption("Столбцы: " + ", ".join(RAW_COLUMNS))
         uploaded = st.file_uploader("CSV с автомобилями", type=["csv"])
